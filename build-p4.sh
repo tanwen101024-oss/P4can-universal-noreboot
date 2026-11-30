@@ -15,7 +15,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # arduino-cli / python 是原生 Windows 程序，MSYS 的 /h/... 路径不会被转换，必须用 H:/... 形式
 WIN="$(cygpath -m "$ROOT")"
 OUT="$WIN/Final-Build"
-OPTS="FlashSize=32M,PartitionScheme=app5M_fat24M_32MB,PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio"
+# FSZ=32 (默认, app5M_fat24M_32MB) 或 FSZ=16 (16MB 板, app3M_fat9M_16MB)
+if [ "${FSZ:-32}" = "16" ]; then
+  FSTAG=".16MB"
+  OPTS="FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio"
+else
+  FSTAG=".32MB"
+  OPTS="FlashSize=32M,PartitionScheme=app5M_fat24M_32MB,PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio"
+fi
 FQBN="esp32:esp32:esp32p4:ChipVariant=$VARIANT,$OPTS"
 
 mkdir -p "$OUT"
@@ -30,9 +37,9 @@ build_one() {
   local otabin merged
   otabin=$(ls "$fw"/*.ino.bin | head -1)
   merged=$(ls "$fw"/*.ino.merged.bin | head -1)
-  cp "$otabin" "$OUT/P4-CAN-Universal$suffix.OTA.$REV.bin"
-  cp "$merged" "$OUT/P4-CAN-Universal$suffix.FULLFLASH.$REV.merged.bin"
-  echo "   -> P4-CAN-Universal$suffix.OTA.$REV.bin"
+  cp "$otabin" "$OUT/P4-CAN-Universal$suffix.OTA.$REV$FSTAG.bin"
+  cp "$merged" "$OUT/P4-CAN-Universal$suffix.FULLFLASH.$REV$FSTAG.merged.bin"
+  echo "   -> P4-CAN-Universal$suffix.OTA.$REV$FSTAG.bin"
 }
 
 build_one en "$WIN" ""
