@@ -3,6 +3,7 @@
 static portMUX_TYPE fsdSettingsMux = portMUX_INITIALIZER_UNLOCKED;
 static bool fsdSettingsEnabled = false;
 static bool fsdSettingsSuspendAp = false;
+static bool fsdSettingsApFirst = false;
 static uint8_t fsdSettingsValues = 0;
 static bool fsdSettingsSeen[2] = {};
 static uint8_t fsdSettingsStock[8] = {};
@@ -17,12 +18,13 @@ static void fsdSettingsLoad() {
     fsdSettingsEnabled=(saved&0x40u)!=0u;
     fsdSettingsValues=saved&2u;
     fsdSettingsSuspendAp=(saved&0x80u)!=0u;
+    fsdSettingsApFirst=(saved&0x200u)!=0u;
   }
 }
-static bool fsdSettingsSave(bool enabled,uint8_t values,bool suspendAp=false) {
+static bool fsdSettingsSave(bool enabled,uint8_t values,bool suspendAp=false,bool apFirst=false) {
   Preferences prefs;
   if(!prefs.begin("features",false)) return false;
-  const bool ok=prefs.putUInt("fsd",0x100u|(enabled?0x40u:0u)|(suspendAp?0x80u:0u)|(values&2u))==sizeof(uint32_t);
+  const bool ok=prefs.putUInt("fsd",0x100u|(enabled?0x40u:0u)|(suspendAp?0x80u:0u)|(apFirst?0x200u:0u)|(values&2u))==sizeof(uint32_t);
   prefs.end();return ok;
 }
 // Explicit S3XY action toggles only the persistent master under the final barrier.
@@ -52,15 +54,26 @@ static bool fsdSettingsApBlocked() {
   portEXIT_CRITICAL(&stateMux);
   return blocked;
 }
+// AP-First（实验）：AP 已进入且状态有效时返回 true。用于 2026.14+ preflight
+// 缓解——只有 AP 已经 engagement 之后才允许 0x3FD 注入，避免注入先于 AP 参与
+// 而被车机拒绝。语义对齐 flipper 的 fsd_ap_first_allows。
+static bool fsdSettingsApEngaged() {
+  portENTER_CRITICAL(&stateMux);
+  const bool engaged = dasStateApActivePure(dasAutopilotStateValid, dasAutopilotState4);
+  portEXIT_CRITICAL(&stateMux);
+  return engaged;
+}
 // Caller holds the final TX barrier. Only selected fields are patched.
 static bool fsdSettingsPatch(uint8_t bus, uint8_t *data) {
   if(bus!=P4_CHASSIS || !(data[7]&0x80u)) return false;
   const uint8_t mux=data[0]&7u;
   if(mux!=0u) return false;
   portENTER_CRITICAL(&fsdSettingsMux);
-  const bool enabled=fsdSettingsEnabled, suspendAp=fsdSettingsSuspendAp; const uint8_t values=fsdSettingsValues;
+  const bool enabled=fsdSettingsEnabled, suspendAp=fsdSettingsSuspendAp, apFirst=fsdSettingsApFirst; const uint8_t values=fsdSettingsValues;
   portEXIT_CRITICAL(&fsdSettingsMux);
-  if(!enabled || (suspendAp && fsdSettingsApBlocked())) return false;
+  if(!enabled) return false;
+  if(suspendAp && fsdSettingsApBlocked()) return false;
+  if(apFirst && !fsdSettingsApEngaged()) return false;
   data[5]=(data[5]&0xBFu)|((values&2u)?0x40u:0u);
   return true;
 }

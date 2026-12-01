@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ota_detect_pure.h"
+
 // BOOT CAPTURE / CAN CORE / NAG
 // Kept in the same translation unit to preserve proven runtime behavior.
 
@@ -350,6 +352,17 @@ static bool canMaintenanceActive() {
   return __atomic_load_n(&canMaintenanceRequested, __ATOMIC_ACQUIRE);
 }
 
+// ── OTA 安装检测（0x318 GTW_carState）──
+// 检测到车机正在 OTA 时，把所有应用 TX 纳入 administrative hold，
+// 与 maintenance / USB TX hold 同级。observer 由 can_runtime.h 的 RX 路径
+// 喂入；跳变时重算中央 hold。纯状态机在 ota_detect_pure.h，可主机单测。
+static OtaDetectPure canOtaDetect = {};
+static volatile bool canOtaHold = false;
+
+static bool canOtaInProgress() {
+  return __atomic_load_n(&canOtaHold, __ATOMIC_ACQUIRE);
+}
+
 // Administrative TX hold used by profile/reset/feature transitions.
 // Take the same barrier mutex used by all application TX paths so enabling
 // the hold waits for any in-flight application send to leave the critical
@@ -360,13 +373,22 @@ static bool canMaintenanceActive() {
 static void setCanTxAdministrativeHold(bool hold) {
   if (!canTxBarrierMutex) {
     canTxAdministrativeRequested = hold;
-    __atomic_store_n(&canTxAdministrativeHold, hold || canMaintenanceActive() || canUsbTxHeld(), __ATOMIC_RELEASE);
+    __atomic_store_n(&canTxAdministrativeHold, hold || canMaintenanceActive() || canUsbTxHeld() || canOtaInProgress(), __ATOMIC_RELEASE);
     return;
   }
   if (xSemaphoreTake(canTxBarrierMutex, portMAX_DELAY) == pdTRUE) {
     canTxAdministrativeRequested = hold;
-    __atomic_store_n(&canTxAdministrativeHold, hold || canMaintenanceActive() || canUsbTxHeld(), __ATOMIC_RELEASE);
+    __atomic_store_n(&canTxAdministrativeHold, hold || canMaintenanceActive() || canUsbTxHeld() || canOtaInProgress(), __ATOMIC_RELEASE);
     xSemaphoreGive(canTxBarrierMutex);
+  }
+}
+
+static void otaDetectObserve(uint16_t id, uint8_t dlc, const uint8_t *data) {
+  if (id != 0x318u || dlc < 7u || !data) return;
+  if (otaDetectObservePure(canOtaDetect, data[6])) {
+    __atomic_store_n(&canOtaHold, canOtaDetect.hold, __ATOMIC_RELEASE);
+    // 触发中央 hold 重算：把 OTA 状态并进 canTxAdministrativeHold。
+    setCanTxAdministrativeHold(canTxAdministrativeRequested);
   }
 }
 
