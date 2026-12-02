@@ -1221,6 +1221,7 @@ static void systemCoreWriteStatus(JsonWriterArduino &jw) {
   if (webTaskHandle) jw.u32("stackWeb", (uint32_t)uxTaskGetStackHighWaterMark(webTaskHandle));
   if (s3xyTaskHandle) jw.u32("stackS3xy", (uint32_t)uxTaskGetStackHighWaterMark(s3xyTaskHandle));
   jw.boolean("otaInProgress", otaInProgress);
+  jw.boolean("carOtaHold", canOtaInProgress());
   jw.boolean("otaSuccess", otaSuccess);
   jw.boolean("otaError", otaError);
   jw.string("otaErrMsg", otaErrMsg);
