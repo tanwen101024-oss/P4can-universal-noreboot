@@ -29,7 +29,12 @@
 ```cmd
 build.cmd            :: postv3 (V3.x 硅片) × {en, zh-CN}
 build.cmd prev3      :: prev3  (V1.x 硅片) × {en, zh-CN}
+set FSZ=16 && build.cmd   :: 16MB 板（本机实际用的板是 16MB！）
 ```
+
+> **本机板子是 16MB**（不是 32MB）。用 `build-p4.sh` 时带 `FSZ=16`（或 `build.cmd` 前 `set FSZ=16`），
+> 分区表换成 `app3M_fat9M_16MB`（双 OTA 槽各 3MB + ffat 9.88MB），产物名带 `.16MB` 标记。
+> 32MB 是 upstream 默认；刷 16MB 板只能用 `.16MB` 那套，否则砖。
 
 FQBN（32MB / app5M，注意**不要**用仓库里那个 `Compile-P4-Variants.ps1`，它写的是 upstream 的 `app3M_fat9M_16MB`，与本仓库分区表不一致）：
 
@@ -71,6 +76,20 @@ H:\arduino\data\packages\esp32\tools\esptool_py\5.3.1\esptool.exe --chip esp32p4
 - 刷完必须**手动**在面板【设置】里打开 **0x331 / TLSSC** 开关，否则免重启逻辑不工作
 - 原理：缓存真帧 → 改 `byte0 = (orig & 0xC0) | 0x1B` → 车机上电/唤醒/`0x331` 静默 >15s 后，60s 窗口内 10Hz 补发（≤600 帧），车自己发回新帧立即停
 - 它解决的是「被封车辆 + TLSSC 恢复」时每轮上电车机自动重启一次的问题
+
+## 本机新增的安全门（2026-12 自加，**未上车验证**）
+
+### 1. OTA 安装检测 → 全站 TX 暂停
+- `ota_detect_pure.h`（纯状态机，可主机单测）+ `can_core.h`（`canOtaInProgress()` 并入 `setCanTxAdministrativeHold`）+ `can_runtime.h`（三条 RX 路径喂 `otaDetectObserve`）
+- 监听 `0x318` byte6：`raw==2` 且 byte6 与前帧**完全相同**才计数，连续 3 帧 latch → 停所有应用 TX；连续 6 帧其它值释放
+- 去抖要点（照 flipper #183）：`raw==1` 是误报源；新车上 byte6 是滚动计数器（按 2 步进、始终奇），只匹配单值会卡死，必须比对"与前帧完全一致"
+- `0x318` 具体在哪条总线未实车确认 → observer 挂在三条 RX 路径上，幂等、开销可忽略
+
+### 2. AP-First 门（opt-in，默认关）
+- `fsd_settings.h`：`fsdSettingsApFirst`（持久化 bit `0x200`）；开启后 FSD `0x3FD` MUX0 注入推迟到 `DAS_autopilotState` 进入 AP 且新鲜之后
+- 目的：缓解 2026.14+ 的 preflight（检测到注入激活就阻止 AP 进入）
+- **只接进了 FSD 可视化这一路**，TLSSC(bit38/39) 与 R79(mux1) 尚未接入——语义更微妙，等实车抓帧确认 AP 状态编码后再扩
+- 待办：板子到货后 (a) 台架注入 `0x318`(byte6=2) 看 hold 是否置位；(b) 抓 `0x399`/`0x39B` 核对 AP 状态编码
 
 ## 其它可参考的仓库
 
